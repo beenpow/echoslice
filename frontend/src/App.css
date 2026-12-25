@@ -691,8 +691,15 @@
 
   .step {
     flex: none;
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
     padding: 6px;
     border-radius: 999px;
+  }
+
+  .step.current {
+    justify-content: flex-start;
   }
 
   .step .step-title {
@@ -779,10 +786,14 @@
   }
 
   .pill-btn {
-    min-width: 42px;
-    height: 38px;
+    min-width: 44px;
+    height: 44px;
     padding: 0 8px;
-    border-radius: 19px;
+    border-radius: 22px;
+  }
+
+  .swap-btn {
+    min-height: 44px;
   }
 }
 
