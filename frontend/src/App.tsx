@@ -1,148 +1,121 @@
 import "./App.css";
-import { useEffect, useState } from "react";
-import YoutubeClipPlayer from "./components/YoutubeClipPlayer";
-import RatingButtons from "./components/RatingButtons";
-import { postReview } from "./api/reviews";
-import { fetchToday, rerollTodayOne } from "./api/today";
-import type { Clip } from "./api/today";
+import { useCallback, useEffect, useState } from "react";
+import ClipPlayer from "./components/ClipPlayer";
+import VerdictButtons from "./components/VerdictButtons";
+import { fetchToday, postPractice, rerollTodayOne, type Clip, type Verdict } from "./api/today";
+import { CheckIcon, SwapIcon } from "./components/Icons";
+
+function message(e: unknown, fallback: string): string {
+  return e instanceof Error && e.message ? e.message : fallback;
+}
 
 function App() {
   const [clips, setClips] = useState<Clip[]>([]);
-  const [selectedClip, setSelectedClip] = useState<Clip | null>(null);
-  const [completedClipIds, setCompletedClipId] = useState<number[]>([]);
+  const [verdicts, setVerdicts] = useState<Record<string, Verdict>>({});
+  const [graduateAfter, setGraduateAfter] = useState(3);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
 
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   const [rerollingPos, setRerollingPos] = useState<number | null>(null);
 
-  const loadToday = async (opts?: {keepSelectedId?: number; preferPosition?: number}) => {
-    const data = await fetchToday();
-    const list = data.clips ?? [];
-
-    setClips(data.clips);
-    setCompletedClipId(data.completedClipIds ?? []);
-
-    const byPos =
-        opts?.preferPosition != null
-            ? list.find((c) => c.position === opts.preferPosition) ?? null
-            : null;
-
-    const byId =
-        opts?.keepSelectedId != null
-            ? list.find((c) => c.id === opts.keepSelectedId) ?? null
-            : null;
-
-    setSelectedClip(byPos ?? byId ?? list[0] ?? null);
-  };
+  const selected = clips.find((c) => c.id === selectedId) ?? clips[0] ?? null;
+  const verdictOf = (c: Clip): Verdict | undefined => verdicts[String(c.id)];
+  const selectedVerdict = selected ? verdictOf(selected) : undefined;
+  const selectedDone = selectedVerdict !== undefined;
+  const doneCount = clips.filter((c) => verdictOf(c) !== undefined).length;
 
   useEffect(() => {
-    const run = async () => {
-      try {
-        setError(null);
-        setLoading(true);
-        await loadToday();
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        setError(msg);
-        setClips([]);
-        setSelectedClip(null);
-        setCompletedClipId([]);
-      } finally {
-        setLoading(false);
-      }
+    let cancelled = false;
+    fetchToday()
+      .then((data) => {
+        if (cancelled) return;
+        const done = data.verdicts ?? {};
+        setClips(data.clips ?? []);
+        setVerdicts(done);
+        if (data.graduateAfter) setGraduateAfter(data.graduateAfter);
+        const first = (data.clips ?? []).find((c) => !(String(c.id) in done)) ?? data.clips?.[0];
+        setSelectedId(first?.id ?? null);
+      })
+      .catch((e) => {
+        if (!cancelled) setLoadError(message(e, "Could not load today's clips"));
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
     };
-    run();
   }, []);
 
-  const isSelectedCompleted = selectedClip
-    ? completedClipIds.includes(selectedClip.id)
-    : false;
+  const handleVerdict = useCallback(
+    async (verdict: Verdict) => {
+      if (!selected || selectedDone || submitting) return;
+      try {
+        setSubmitting(true);
+        setNotice(null);
+        await postPractice({ clipId: selected.id, verdict });
+        const done = { ...verdicts, [String(selected.id)]: verdict };
+        setVerdicts(done);
+        // move on to the next clip that still needs practice
+        const idx = clips.findIndex((c) => c.id === selected.id);
+        const rest = [...clips.slice(idx + 1), ...clips.slice(0, idx)];
+        const next = rest.find((c) => !(String(c.id) in done));
+        if (next) setSelectedId(next.id);
+      } catch (e) {
+        setNotice(message(e, "Could not save"));
+      } finally {
+        setSubmitting(false);
+      }
+    },
+    [selected, selectedDone, submitting, verdicts, clips],
+  );
 
-  const handleRate = async (score: number) => {
-    if (!selectedClip) return;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      if (tag === "input" || tag === "textarea" || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.code === "KeyK") handleVerdict("keep");
+      else if (e.code === "KeyS") handleVerdict("skip");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [handleVerdict]);
 
-    try {
-      setSubmitting(true);
-      await postReview({ clipId: selectedClip.id, score });
-      setCompletedClipId((prev) =>
-        prev.includes(selectedClip.id) ? prev : [...prev, selectedClip.id]
-      );
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      alert(msg);
-      console.error(e);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  const handleRerollOne = async (pos: number) => {
+  const handleReroll = async (pos: number) => {
     if (rerollingPos != null) return;
-
-    const wasViewingThisSlot = selectedClip?.position === pos;
-
+    const wasSelected = selected?.position === pos;
     try {
       setRerollingPos(pos);
+      setNotice(null);
       await rerollTodayOne(pos);
-
-      await loadToday({
-        preferPosition: wasViewingThisSlot ? pos : undefined,
-        keepSelectedId: selectedClip?.id,
-      });
+      const data = await fetchToday();
+      setClips(data.clips ?? []);
+      setVerdicts(data.verdicts ?? {});
+      if (wasSelected) {
+        setSelectedId(data.clips.find((c) => c.position === pos)?.id ?? null);
+      }
     } catch (e) {
-      alert(e instanceof Error ? e.message : "Reroll failed");
+      setNotice(message(e, "Could not swap the clip"));
     } finally {
       setRerollingPos(null);
     }
   };
 
-  const reviewClips = clips.filter((c) => c.kind === "review");
-  const newClips = clips.filter((c) => c.kind === "new");
-
-  const renderClipRow = (c: Clip) => {
-    const completed = completedClipIds.includes(c.id);
-    const selected = selectedClip?.id === c.id;
-    const canReroll = c.kind === "new" && !completed;
-    const isBusy = rerollingPos === c.position;
-
-    return (
-      <div key={c.id} className="clip-card-wrapper">
-        <button
-          type="button"
-          className={`clip-card ${selected ? "selected" : ""} ${completed ? "completed" : ""}`}
-          onClick={() => setSelectedClip(c)}
-        >
-          <div className="clip-card-content">
-            <p className="clip-card-title">
-              {completed ? "✓ " : ""}
-              {c.title?.trim() ? c.title : `Clip #${c.id}`}
-            </p>
-            <p className="clip-card-meta">
-              <span className={`clip-badge ${c.kind}`}>{c.kind}</span>
-              {c.startSec}s – {c.endSec}s
-            </p>
-          </div>
-        </button>
-        {c.kind === "new" && (
-          <button
-            type="button"
-            className="clip-reroll-btn"
-            onClick={() => {
-              if (!canReroll || isBusy) return;
-              handleRerollOne(c.position);
-            }}
-            disabled={!canReroll || isBusy}
-            title={completed ? "Already completed" : "Reroll this clip"}
-            aria-label="Reroll clip"
-          >
-            {isBusy ? "…" : "↻"}
-          </button>
-        )}
-      </div>
-    );
-  };
+  const header = (
+    <header className="app-header">
+      <h1 className="app-title">
+        Echo<span>Slice</span>
+      </h1>
+      {clips.length > 0 && (
+        <span className="app-count" aria-label="Today's progress" data-tip="Clips finished today" data-tip-pos="below" data-tip-align="end">
+          <b>{doneCount}</b> / {clips.length}
+        </span>
+      )}
+    </header>
+  );
 
   if (loading) {
     return (
@@ -155,84 +128,117 @@ function App() {
     );
   }
 
-  if (error) {
+  if (loadError) {
     return (
       <div className="app">
-        <header className="app-header">
-          <h1 className="app-title">EchoSlice</h1>
-        </header>
+        {header}
         <div className="error-state" role="alert">
-          {error}
+          {loadError}
         </div>
       </div>
     );
   }
 
-  if (clips.length === 0) {
+  if (!selected) {
     return (
       <div className="app">
-        <header className="app-header">
-          <h1 className="app-title">EchoSlice</h1>
-        </header>
+        {header}
         <div className="empty-state">No clips today</div>
       </div>
     );
   }
 
+  const canSwap = selected.kind === "new" && !selectedDone;
+  const swapping = rerollingPos === selected.position;
+
+  const info = (
+    <div className="clip-info">
+      <h2 className="clip-title">{selected.title?.trim() || `Clip #${selected.id}`}</h2>
+      <p className="clip-meta">
+        {selected.speaker && <span>{selected.speaker}</span>}
+        <span>{Math.round(selected.endSec - selected.startSec)}s</span>
+        {selected.wpm != null && (
+          <span data-tip="Speaking speed in words per minute. Typical talks run 130–170" data-tip-pos="below">
+            {Math.round(selected.wpm)} wpm
+          </span>
+        )}
+        {selected.difficulty && (
+          <span className={`level ${selected.difficulty}`} data-tip="How hard this is to shadow, as judged by the AI" data-tip-pos="below">
+            {selected.difficulty}
+          </span>
+        )}
+        {selected.kind === "review" && (
+          <span className="level review" data-tip={`A clip you kept before. After ${graduateAfter} rounds it stops coming back`} data-tip-pos="below">
+            round {(selected.keepCount ?? 1) + 1} of {graduateAfter}
+          </span>
+        )}
+        {canSwap && (
+          <button
+            type="button"
+            className="swap-btn"
+            data-tip="Not today: replace with another clip. This one may come up again later"
+            data-tip-align="end"
+            data-tip-pos="below"
+            onClick={() => handleReroll(selected.position)}
+            disabled={rerollingPos != null}
+          >
+            <SwapIcon /> {swapping ? "Swapping…" : "Swap clip"}
+          </button>
+        )}
+      </p>
+      {selected.reason && <p className="clip-reason">{selected.reason}</p>}
+    </div>
+  );
+
+  const rating = selectedDone ? (
+    <p className={`rated ${selectedVerdict}`}>
+      {selectedVerdict === "keep" ? <CheckIcon size={16} /> : null}
+      {selectedVerdict === "keep" ? "Kept" : "Skipped"}
+      {doneCount === clips.length ? " · all done for today" : ""}
+    </p>
+  ) : (
+    <VerdictButtons disabled={submitting} onSelect={handleVerdict} />
+  );
+
   return (
     <div className="app">
-      <header className="app-header">
-        <h1 className="app-title">EchoSlice</h1>
-      </header>
+      {header}
 
-      <div className="app-body">
-        <aside className="sidebar">
-          <div className="sidebar-section">
-            <h2 className="sidebar-section-title">Review</h2>
-            {reviewClips.length === 0 ? (
-              <p className="sidebar-empty">No reviews today</p>
-            ) : (
-              <div className="clip-list">
-                {reviewClips.map(renderClipRow)}
-              </div>
-            )}
-          </div>
-          <div className="sidebar-section">
-            <h2 className="sidebar-section-title">New</h2>
-            {newClips.length === 0 ? (
-              <p className="sidebar-empty">No new clips</p>
-            ) : (
-              <div className="clip-list">
-                {newClips.map(renderClipRow)}
-              </div>
-            )}
-          </div>
-        </aside>
+      <nav className="steps" aria-label="Today's clips">
+        {clips.map((c, i) => {
+          const v = verdictOf(c);
+          return (
+            <button
+              key={c.id}
+              type="button"
+              className={`step ${selected.id === c.id ? "current" : ""} ${v ? `done ${v}` : ""}`}
+              onClick={() => setSelectedId(c.id)}
+              aria-current={selected.id === c.id}
+              data-tip={`${c.title?.trim() || `Clip #${c.id}`}${v === "keep" ? " · kept" : v === "skip" ? " · skipped" : ""}`}
+              data-tip-pos="below"
+              data-tip-align={i === 0 ? "start" : i === clips.length - 1 ? "end" : undefined}
+            >
+              <span className="step-num">{v === "keep" ? <CheckIcon /> : v === "skip" ? "–" : i + 1}</span>
+              <span className="step-title">{c.title?.trim() || `Clip #${c.id}`}</span>
+            </button>
+          );
+        })}
+      </nav>
 
-        <main className="main-content">
-          {selectedClip && (
-            <>
-              <YoutubeClipPlayer
-                clipId={selectedClip.id}
-                videoId={selectedClip.videoId}
-                startSec={selectedClip.startSec}
-                endSec={selectedClip.endSec}
-              />
+      {notice && (
+        <div className="notice" role="alert">
+          <span>{notice}</span>
+          <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss">
+            ×
+          </button>
+        </div>
+      )}
 
-              <div style={{ marginTop: 20 }}>
-                {isSelectedCompleted ? (
-                  <p className="completed-label">Completed</p>
-                ) : (
-                  <>
-                    <p className="rating-label">Rate this clip</p>
-                    <RatingButtons disabled={submitting} onSelect={handleRate} />
-                  </>
-                )}
-              </div>
-            </>
-          )}
-        </main>
-      </div>
+      <main>
+        <ClipPlayer clip={selected} info={info} rating={rating} />
+      </main>
+
+      <p className="keys-hint">Space play · R restart · ← → lines · L loop · K keep · S skip</p>
     </div>
   );
 }

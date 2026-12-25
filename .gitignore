@@ -2,3 +2,10 @@ backend/DB_BACKUP/pull_db_from_brad13.sh
 backend/DB_BACKUP/cmd.txt
 .mcp.json
 .claude/launch.json
+
+# local dev (dev.sh)
+backend/.pgdata/
+.dev/
+
+# database backups
+backend/DB_BACKUP/*.json

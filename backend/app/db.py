@@ -1,11 +1,14 @@
-import os
+import json
+from pathlib import Path
+
 import psycopg2
 import psycopg2.extras
-from pathlib import Path
+
+from app import config
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 
-_raw_url = os.getenv("DATABASE_URL", "")
+_raw_url = config.DATABASE_URL
 # Hide credentials from /db/health display
 DB_PATH = _raw_url.split("@")[-1] if "@" in _raw_url else (_raw_url or "not configured")
 
@@ -108,6 +111,37 @@ def migrate_db(conn: _Conn) -> None:
         conn.execute("ALTER TABLE clips ADD COLUMN transcript_json TEXT")
         conn.commit()
 
+    # clock: 'ted' = legacy window on TED's clock (plays shifted on YouTube), 'youtube' = correct
+    for name, ddl in (
+        ("clock", "ALTER TABLE clips ADD COLUMN clock TEXT NOT NULL DEFAULT 'ted'"),
+        ("difficulty", "ALTER TABLE clips ADD COLUMN difficulty TEXT"),
+        ("ai_reason", "ALTER TABLE clips ADD COLUMN ai_reason TEXT"),
+        ("wpm", "ALTER TABLE clips ADD COLUMN wpm REAL"),
+    ):
+        if name not in col_names:
+            conn.execute(ddl)
+    conn.commit()
+
+    # offset_source: 'youtube' = measured from YouTube captions, 'ted_intro' = taken from TED's intro length
+    cols = conn.execute(
+        "SELECT column_name FROM information_schema.columns WHERE table_name = 'talks'"
+    ).fetchall()
+    if "offset_source" not in {c["column_name"] for c in cols}:
+        conn.execute("ALTER TABLE talks ADD COLUMN offset_source TEXT NOT NULL DEFAULT 'youtube'")
+        conn.commit()
+
+    # one-time: carry the old 1-5 ratings over as keep (3-5) / skip (1-2)
+    has_practices = conn.execute("SELECT 1 FROM practices LIMIT 1").fetchone()
+    if not has_practices:
+        conn.execute(
+            """
+            INSERT INTO practices (clip_id, verdict, practiced_at)
+            SELECT clip_id, CASE WHEN score >= 3 THEN 'keep' ELSE 'skip' END, reviewed_at::timestamptz
+            FROM reviews ORDER BY id
+            """
+        )
+        conn.commit()
+
 
 def init_db() -> None:
     schema_sql = SCHEMA_PATH.read_text(encoding="utf-8")
@@ -125,30 +159,15 @@ def init_db() -> None:
 
 
 def count_unreviewed_clips(conn: _Conn) -> int:
+    """Clips never practiced (the stock of new material)."""
     row = conn.execute(
         """
         SELECT COUNT(*)
         FROM clips c
-        LEFT JOIN reviews r ON r.clip_id = c.id
-        WHERE r.id IS NULL
+        WHERE NOT EXISTS (SELECT 1 FROM practices p WHERE p.clip_id = c.id)
         """
     ).fetchone()
     return int(row[0]) if row else 0
-
-
-def fetch_unreviewed_clip_ids(conn: _Conn, limit: int) -> list[int]:
-    rows = conn.execute(
-        """
-        SELECT c.id
-        FROM clips c
-        LEFT JOIN reviews r ON r.clip_id = c.id
-        WHERE r.id IS NULL
-        ORDER BY c.id DESC
-        LIMIT %s
-        """,
-        (limit,),
-    ).fetchall()
-    return [int(r[0]) for r in rows]
 
 
 def gemini_calls_today(conn: _Conn) -> int:
@@ -171,6 +190,35 @@ def log_gemini_call(conn: _Conn, reason: str) -> None:
     conn.commit()
 
 
+def rated_clip_texts(conn: _Conn, limit: int = 3) -> tuple[list[str], list[str]]:
+    """Transcript text of recently kept and recently skipped clips (taste examples for the selector)."""
+    rows = conn.execute(
+        """
+        SELECT verdict, transcript_json FROM (
+          SELECT DISTINCT ON (p.clip_id) p.verdict, p.practiced_at, c.transcript_json
+          FROM practices p JOIN clips c ON c.id = p.clip_id
+          WHERE c.transcript_json IS NOT NULL
+          ORDER BY p.clip_id, p.practiced_at DESC
+        ) latest
+        ORDER BY practiced_at DESC
+        """
+    ).fetchall()
+    liked: list[str] = []
+    disliked: list[str] = []
+    for r in rows:
+        try:
+            text = " ".join(seg["text"] for seg in json.loads(r["transcript_json"]))[:400]
+        except (ValueError, TypeError, KeyError):
+            continue
+        if not text:
+            continue
+        if r["verdict"] == "keep" and len(liked) < limit:
+            liked.append(text)
+        elif r["verdict"] == "skip" and len(disliked) < limit:
+            disliked.append(text)
+    return liked, disliked
+
+
 def reset_db() -> dict:
     """
     Completely reset the database. Deletes all data from all tables and recreates the schema.
@@ -179,13 +227,13 @@ def reset_db() -> dict:
     conn = get_conn()
 
     counts = {}
-    tables = ['reviews', 'today_queue', 'clips', 'gemini_calls', 'bad_slugs']
+    tables = ['practices', 'reviews', 'today_queue', 'clips', 'gemini_calls', 'bad_slugs', 'talks']
     for table in tables:
         row = conn.execute(f"SELECT COUNT(*) AS cnt FROM {table}").fetchone()
         counts[table] = row['cnt'] if row else 0
 
     conn.execute(
-        "TRUNCATE TABLE reviews, today_queue, clips, gemini_calls, bad_slugs RESTART IDENTITY"
+        "TRUNCATE TABLE practices, reviews, today_queue, clips, gemini_calls, bad_slugs, talks RESTART IDENTITY"
     )
     conn.commit()
     conn.close()

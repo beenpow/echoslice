@@ -1,58 +1,83 @@
 :root {
-  --font-sans: "DM Sans", system-ui, -apple-system, sans-serif;
-  --color-bg: #f8f9fc;
-  --color-surface: #ffffff;
-  --color-border: #e2e6ee;
-  --color-text: #1a1d26;
-  --color-text-muted: #5c6370;
-  --color-accent: #4f46e5;
-  --color-accent-hover: #4338ca;
-  --color-success: #059669;
-  --color-error: #dc2626;
-  --color-review-badge: #7c3aed;
-  --color-new-badge: #0891b2;
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-lg: 16px;
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.06);
+  --font-ui: "DM Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-read: "Newsreader", "Iowan Old Style", Georgia, serif;
+
+  --bg: #f6f3ee;
+  --surface: #fffdf9;
+  --ink: #1f1b16;
+  --ink-soft: #57503f;
+  --muted: #8b8272;
+  --line: #e6dfd3;
+  --accent: #c8440f;
+  --accent-hover: #a9380b;
+  --accent-soft: #fbe9dc;
+  --on-accent: #ffffff;
+  --ok: #2f7d4f;
+  --ok-soft: #e1f0e6;
+  --error: #b42318;
+  --error-soft: #fdecea;
+
+  --radius: 14px;
+  --radius-sm: 10px;
+  color-scheme: light dark;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #14120f;
+    --surface: #1e1b17;
+    --ink: #f3eee5;
+    --ink-soft: #cfc7b8;
+    --muted: #8f8778;
+    --line: #322d26;
+    --accent: #ff8a4c;
+    --accent-hover: #ffa06c;
+    --accent-soft: #3a2413;
+    --on-accent: #1b120a;
+    --ok: #6fcf97;
+    --ok-soft: #1c3226;
+    --error: #ff8f85;
+    --error-soft: #3a1c19;
+  }
+}
+
 * {
   box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
   margin: 0;
   min-width: 320px;
-  min-height: 100vh;
-  font-family: var(--font-sans);
+  min-height: 100dvh;
+  font-family: var(--font-ui);
   font-size: 15px;
   line-height: 1.5;
-  color: var(--color-text);
-  background-color: var(--color-bg);
+  color: var(--ink);
+  background: var(--bg);
 }
 
 #root {
-  min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
 }
 
 button {
   font-family: inherit;
   font-size: inherit;
+  color: inherit;
+  -webkit-tap-highlight-color: transparent;
 }
 
-a {
-  color: var(--color-accent);
-  text-decoration: none;
-}
-a:hover {
-  text-decoration: underline;
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
