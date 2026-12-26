@@ -13,7 +13,7 @@
  .row:last-child{border:0} .ok{color:#6fcf97} .bad{color:#ff8f85} small{color:#8f8778}
  ol{padding-left:20px;margin:6px 0;color:#cfc7b8}
 </style></head><body>
-<h1>소리 반복 시험</h1>
+<h1>소리 반복 시험 <small style="font-weight:400;color:#8f8778">v2</small></h1>
 <p><small>Will AI make humans useless? · 13초 구간</small></p>
 <div class="box"><ol>
  <li>아래 <b>시작</b> 을 누릅니다. 소리가 나오면 정상입니다.</li>
@@ -26,11 +26,13 @@
 <button id="stop" class="ghost">멈춤</button>
 <div class="box"><div><small>반복 횟수</small></div><div class="big" id="loops">0</div></div>
 <div class="box" id="stats"></div>
+<div class="box"><small>진단 (문제가 있으면 이 줄을 알려 주세요)</small><div id="dbg" style="font-family:ui-monospace,monospace;font-size:.8rem;word-break:break-all;color:#cfc7b8"></div></div>
 <button id="reset" class="ghost">기록 지우기</button>
 <p><small>So the real question in the future isn't will AI make us useless? But rather, what do we choose to become when we no longer have to work just to survive?</small></p>
 <audio id="a" preload="auto" playsinline></audio>
 <script>
-const SRC="https://hls.ted.com/project_masters/11374/index-f8-a1.m3u8", START=603.1, END=615.92, KEY="echoslice-audio-test-v1";
+// v2
+const SRC="https://hls.ted.com/project_masters/11374/index-f8-a1.m3u8", START=603.1, END=615.92, KEY="echoslice-audio-test-v2";
 const SRCS=[SRC,"https://hls.ted.com/project_masters/11374/manifest.m3u8"]; let srcIdx=0;
 const a=document.getElementById("a"); a.src=SRCS[0];
 const note=document.getElementById("note");
@@ -39,6 +41,10 @@ a.addEventListener("error",()=>{ const code=(a.error||{}).code; if(srcIdx<SRCS.l
 a.addEventListener("playing",()=>say("재생 중: "+(srcIdx===0?"소리 전용 트랙":"일반 스트림")));
 let s=JSON.parse(localStorage.getItem(KEY)||"null")||{loops:0,byTimeupdate:0,byTimer:0,maxTime:0,maxGapMs:0,hiddenLoops:0,startedAt:0,lastTickAt:0,escapes:0,hiddenMs:0,pausedByOS:0};
 let lastTick=0, running=false, hiddenSince=0;
+function debug(){
+  const sk=a.seekable&&a.seekable.length?a.seekable.start(0).toFixed(0)+"-"+a.seekable.end(a.seekable.length-1).toFixed(0):"none";
+  document.getElementById("dbg").textContent="t="+a.currentTime.toFixed(1)+" / want "+START+"-"+END+" | seekable "+sk+" | dur "+(isFinite(a.duration)?a.duration.toFixed(0):a.duration)+" | ready "+a.readyState+" | paused "+a.paused+" | src "+srcIdx+" | pendingSeek "+seekPending+" | err "+((a.error||{}).code||"-");
+}
 function save(){localStorage.setItem(KEY,JSON.stringify(s))}
 function fmt(ms){const t=Math.round(ms/1000);return Math.floor(t/60)+"분 "+(t%60)+"초"}
 function render(){
@@ -57,7 +63,10 @@ function render(){
   document.getElementById("stats").innerHTML=rows.map(r=>'<div class="row"><span>'+r[0]+'</span><b class="'+(r[2]||"")+'">'+r[1]+'</b></div>').join("");
 }
 function tick(by){
+  if(!document.hidden) debug();
   if(!running) return;
+  trySeek();
+  if(seekPending) return;
   const now=Date.now(), t=a.currentTime;
   if(lastTick){const gap=now-lastTick; if(gap>s.maxGapMs) s.maxGapMs=gap}
   lastTick=now; s.lastTickAt=now;
@@ -67,7 +76,7 @@ function tick(by){
     s.loops++; if(by==="tu") s.byTimeupdate++; else s.byTimer++;
     if(document.hidden) s.hiddenLoops++;
     a.currentTime=START; save();
-  } else if(t<START-1){ a.currentTime=START }
+  } else if(t<START-1 && !seekPending){ a.currentTime=START }
   if(!document.hidden) render();
 }
 a.addEventListener("timeupdate",()=>tick("tu"));
@@ -83,9 +92,18 @@ document.getElementById("go").onclick=async()=>{
     navigator.mediaSession.setActionHandler("play",()=>a.play());
     navigator.mediaSession.setActionHandler("pause",()=>{running=false;a.pause()});
   }
-  const begin=()=>{ a.currentTime=START; a.play().catch(e=>say("재생 실패: "+e.name+" "+e.message)) };
-  if(a.readyState>=1) begin(); else { a.addEventListener("loadedmetadata",begin,{once:true}); a.load() }
+  seekPending=true;
+  a.play().then(()=>say("재생 시작됨. 구간으로 이동 중…")).catch(e=>say("재생 실패: "+e.name+" "+e.message));
+  trySeek();
 };
+let seekPending=false;
+function trySeek(){
+  if(!seekPending) return;
+  // iOS ignores seeks until the stream knows its seekable range
+  const ok=a.seekable&&a.seekable.length>0&&a.seekable.end(a.seekable.length-1)>=END;
+  if(ok){ a.currentTime=START; seekPending=false; }
+}
+["loadedmetadata","durationchange","canplay","playing","progress"].forEach(n=>a.addEventListener(n,trySeek));
 document.getElementById("stop").onclick=()=>{running=false;a.pause();save();render()};
 document.getElementById("reset").onclick=()=>{localStorage.removeItem(KEY);location.reload()};
 render();
