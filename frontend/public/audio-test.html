@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EchoSlice 소리 반복 시험</title>
+<style>
+ body{font-family:-apple-system,system-ui,sans-serif;margin:0;padding:20px;background:#14120f;color:#f3eee5;line-height:1.5}
+ h1{font-size:1.2rem;margin:0 0 4px} p{margin:8px 0;color:#cfc7b8}
+ button{font-size:1.15rem;font-weight:700;padding:16px 22px;border:0;border-radius:14px;background:#ff8a4c;color:#1b120a;width:100%;margin:10px 0}
+ button.ghost{background:#2a2622;color:#f3eee5;font-weight:500;font-size:1rem}
+ .box{background:#1e1b17;border-radius:14px;padding:14px 16px;margin:12px 0}
+ .big{font-size:2.2rem;font-weight:800;font-variant-numeric:tabular-nums}
+ .row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #322d26;font-size:.95rem}
+ .row:last-child{border:0} .ok{color:#6fcf97} .bad{color:#ff8f85} small{color:#8f8778}
+ ol{padding-left:20px;margin:6px 0;color:#cfc7b8}
+</style></head><body>
+<h1>소리 반복 시험</h1>
+<p><small>Will AI make humans useless? · 13초 구간</small></p>
+<div class="box"><ol>
+ <li>아래 <b>시작</b> 을 누릅니다. 소리가 나오면 정상입니다.</li>
+ <li>전원 버튼으로 <b>화면을 끄고</b> 주머니에 넣습니다.</li>
+ <li><b>5분쯤</b> 걷거나 기다립니다. 같은 문장이 계속 반복되는지 들어 보세요.</li>
+ <li>폰을 꺼내 이 화면을 다시 보고, 결과를 알려 주세요.</li>
+</ol></div>
+<button id="go">시작</button>
+<p id="note" style="color:#ff8a4c;min-height:1.5em"></p>
+<button id="stop" class="ghost">멈춤</button>
+<div class="box"><div><small>반복 횟수</small></div><div class="big" id="loops">0</div></div>
+<div class="box" id="stats"></div>
+<button id="reset" class="ghost">기록 지우기</button>
+<p><small>So the real question in the future isn't will AI make us useless? But rather, what do we choose to become when we no longer have to work just to survive?</small></p>
+<audio id="a" preload="auto" playsinline></audio>
+<script>
+const SRC="https://hls.ted.com/project_masters/11374/index-f8-a1.m3u8", START=603.1, END=615.92, KEY="echoslice-audio-test-v1";
+const SRCS=[SRC,"https://hls.ted.com/project_masters/11374/manifest.m3u8"]; let srcIdx=0;
+const a=document.getElementById("a"); a.src=SRCS[0];
+const note=document.getElementById("note");
+function say(m){note.textContent=m}
+a.addEventListener("error",()=>{ const code=(a.error||{}).code; if(srcIdx<SRCS.length-1){ srcIdx++; a.src=SRCS[srcIdx]; say("소리 전용 트랙이 안 열려 일반 스트림으로 바꿨습니다 (오류 "+code+"). 시작을 다시 눌러 주세요."); } else { say("재생할 수 없습니다 (오류 "+code+"). 이 문구를 그대로 알려 주세요."); } });
+a.addEventListener("playing",()=>say("재생 중: "+(srcIdx===0?"소리 전용 트랙":"일반 스트림")));
+let s=JSON.parse(localStorage.getItem(KEY)||"null")||{loops:0,byTimeupdate:0,byTimer:0,maxTime:0,maxGapMs:0,hiddenLoops:0,startedAt:0,lastTickAt:0,escapes:0,hiddenMs:0,pausedByOS:0};
+let lastTick=0, running=false, hiddenSince=0;
+function save(){localStorage.setItem(KEY,JSON.stringify(s))}
+function fmt(ms){const t=Math.round(ms/1000);return Math.floor(t/60)+"분 "+(t%60)+"초"}
+function render(){
+  document.getElementById("loops").textContent=s.loops;
+  const over=Math.max(0,s.maxTime-END), ran=s.startedAt?s.lastTickAt-s.startedAt:0;
+  const rows=[
+   ["재생한 시간", fmt(ran)],
+   ["화면이 꺼져 있던 시간", fmt(s.hiddenMs)],
+   ["화면 꺼진 동안 반복한 횟수", s.hiddenLoops, s.hiddenLoops>0?"ok":""],
+   ["구간 끝을 가장 많이 넘긴 정도", over.toFixed(2)+"초", over<1?"ok":"bad"],
+   ["구간을 1초 넘게 벗어난 횟수", s.escapes, s.escapes===0?"ok":"bad"],
+   ["프로그램이 멈춰 있던 가장 긴 시간", (s.maxGapMs/1000).toFixed(1)+"초", s.maxGapMs<1500?"ok":"bad"],
+   ["폰이 재생을 멈춘 횟수", s.pausedByOS, s.pausedByOS===0?"ok":"bad"],
+   ["되감기 방식 (재생 이벤트 / 타이머)", s.byTimeupdate+" / "+s.byTimer],
+  ];
+  document.getElementById("stats").innerHTML=rows.map(r=>'<div class="row"><span>'+r[0]+'</span><b class="'+(r[2]||"")+'">'+r[1]+'</b></div>').join("");
+}
+function tick(by){
+  if(!running) return;
+  const now=Date.now(), t=a.currentTime;
+  if(lastTick){const gap=now-lastTick; if(gap>s.maxGapMs) s.maxGapMs=gap}
+  lastTick=now; s.lastTickAt=now;
+  if(t>s.maxTime) s.maxTime=t;
+  if(t>=END-0.03){
+    if(t>END+1) s.escapes++;
+    s.loops++; if(by==="tu") s.byTimeupdate++; else s.byTimer++;
+    if(document.hidden) s.hiddenLoops++;
+    a.currentTime=START; save();
+  } else if(t<START-1){ a.currentTime=START }
+  if(!document.hidden) render();
+}
+a.addEventListener("timeupdate",()=>tick("tu"));
+setInterval(()=>tick("iv"),100);
+a.addEventListener("pause",()=>{ if(running && document.hidden){ s.pausedByOS++; save() } });
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){hiddenSince=Date.now()} else { if(hiddenSince){s.hiddenMs+=Date.now()-hiddenSince; hiddenSince=0; save()} render() }
+});
+document.getElementById("go").onclick=async()=>{
+  running=true; lastTick=0; if(!s.startedAt) s.startedAt=Date.now();
+  if("mediaSession" in navigator){
+    navigator.mediaSession.metadata=new MediaMetadata({title:"EchoSlice 반복 시험",artist:"Will AI make humans useless?"});
+    navigator.mediaSession.setActionHandler("play",()=>a.play());
+    navigator.mediaSession.setActionHandler("pause",()=>{running=false;a.pause()});
+  }
+  const begin=()=>{ a.currentTime=START; a.play().catch(e=>say("재생 실패: "+e.name+" "+e.message)) };
+  if(a.readyState>=1) begin(); else { a.addEventListener("loadedmetadata",begin,{once:true}); a.load() }
+};
+document.getElementById("stop").onclick=()=>{running=false;a.pause();save();render()};
+document.getElementById("reset").onclick=()=>{localStorage.removeItem(KEY);location.reload()};
+render();
+</script></body></html>
