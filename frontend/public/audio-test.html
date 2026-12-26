@@ -4,107 +4,154 @@
 <title>EchoSlice 소리 반복 시험</title>
 <style>
  body{font-family:-apple-system,system-ui,sans-serif;margin:0;padding:20px;background:#14120f;color:#f3eee5;line-height:1.5}
- h1{font-size:1.2rem;margin:0 0 4px} p{margin:8px 0;color:#cfc7b8}
+ h1{font-size:1.2rem;margin:0 0 4px} p{margin:8px 0;color:#cfc7b8} small{color:#8f8778}
  button{font-size:1.15rem;font-weight:700;padding:16px 22px;border:0;border-radius:14px;background:#ff8a4c;color:#1b120a;width:100%;margin:10px 0}
  button.ghost{background:#2a2622;color:#f3eee5;font-weight:500;font-size:1rem}
  .box{background:#1e1b17;border-radius:14px;padding:14px 16px;margin:12px 0}
  .big{font-size:2.2rem;font-weight:800;font-variant-numeric:tabular-nums}
- .row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #322d26;font-size:.95rem}
- .row:last-child{border:0} .ok{color:#6fcf97} .bad{color:#ff8f85} small{color:#8f8778}
- ol{padding-left:20px;margin:6px 0;color:#cfc7b8}
+ .row{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #322d26;font-size:.95rem} .row:last-child{border:0}
+ #dbg{font-family:ui-monospace,monospace;font-size:.8rem;word-break:break-all;color:#cfc7b8}
 </style></head><body>
-<h1>소리 반복 시험 <small style="font-weight:400;color:#8f8778">v2</small></h1>
+<h1>소리 반복 시험 <small style="font-weight:400">v4</small></h1>
 <p><small>Will AI make humans useless? · 13초 구간</small></p>
-<div class="box"><ol>
- <li>아래 <b>시작</b> 을 누릅니다. 소리가 나오면 정상입니다.</li>
- <li>전원 버튼으로 <b>화면을 끄고</b> 주머니에 넣습니다.</li>
- <li><b>5분쯤</b> 걷거나 기다립니다. 같은 문장이 계속 반복되는지 들어 보세요.</li>
- <li>폰을 꺼내 이 화면을 다시 보고, 결과를 알려 주세요.</li>
-</ol></div>
 <button id="go">시작</button>
 <p id="note" style="color:#ff8a4c;min-height:1.5em"></p>
 <button id="stop" class="ghost">멈춤</button>
 <div class="box"><div><small>반복 횟수</small></div><div class="big" id="loops">0</div></div>
 <div class="box" id="stats"></div>
-<div class="box"><small>진단 (문제가 있으면 이 줄을 알려 주세요)</small><div id="dbg" style="font-family:ui-monospace,monospace;font-size:.8rem;word-break:break-all;color:#cfc7b8"></div></div>
+<div class="box"><small>진단</small><div id="dbg"></div></div>
 <button id="reset" class="ghost">기록 지우기</button>
 <p><small>So the real question in the future isn't will AI make us useless? But rather, what do we choose to become when we no longer have to work just to survive?</small></p>
-<audio id="a" preload="auto" playsinline></audio>
+<audio id="a" loop playsinline></audio>
 <script>
-// v2
-const SRC="https://hls.ted.com/project_masters/11374/index-f8-a1.m3u8", START=603.1, END=615.92, KEY="echoslice-audio-test-v2";
-const SRCS=[SRC,"https://hls.ted.com/project_masters/11374/manifest.m3u8"]; let srcIdx=0;
-const a=document.getElementById("a"); a.src=SRCS[0];
-const note=document.getElementById("note");
-function say(m){note.textContent=m}
-a.addEventListener("error",()=>{ const code=(a.error||{}).code; if(srcIdx<SRCS.length-1){ srcIdx++; a.src=SRCS[srcIdx]; say("소리 전용 트랙이 안 열려 일반 스트림으로 바꿨습니다 (오류 "+code+"). 시작을 다시 눌러 주세요."); } else { say("재생할 수 없습니다 (오류 "+code+"). 이 문구를 그대로 알려 주세요."); } });
-a.addEventListener("playing",()=>say("재생 중: "+(srcIdx===0?"소리 전용 트랙":"일반 스트림")));
-let s=JSON.parse(localStorage.getItem(KEY)||"null")||{loops:0,byTimeupdate:0,byTimer:0,maxTime:0,maxGapMs:0,hiddenLoops:0,startedAt:0,lastTickAt:0,escapes:0,hiddenMs:0,pausedByOS:0};
-let lastTick=0, running=false, hiddenSince=0;
-function debug(){
-  const sk=a.seekable&&a.seekable.length?a.seekable.start(0).toFixed(0)+"-"+a.seekable.end(a.seekable.length-1).toFixed(0):"none";
-  document.getElementById("dbg").textContent="t="+a.currentTime.toFixed(1)+" / want "+START+"-"+END+" | seekable "+sk+" | dur "+(isFinite(a.duration)?a.duration.toFixed(0):a.duration)+" | ready "+a.readyState+" | paused "+a.paused+" | src "+srcIdx+" | pendingSeek "+seekPending+" | err "+((a.error||{}).code||"-");
-}
-function save(){localStorage.setItem(KEY,JSON.stringify(s))}
-function fmt(ms){const t=Math.round(ms/1000);return Math.floor(t/60)+"분 "+(t%60)+"초"}
-function render(){
-  document.getElementById("loops").textContent=s.loops;
-  const over=Math.max(0,s.maxTime-END), ran=s.startedAt?s.lastTickAt-s.startedAt:0;
-  const rows=[
-   ["재생한 시간", fmt(ran)],
-   ["화면이 꺼져 있던 시간", fmt(s.hiddenMs)],
-   ["화면 꺼진 동안 반복한 횟수", s.hiddenLoops, s.hiddenLoops>0?"ok":""],
-   ["구간 끝을 가장 많이 넘긴 정도", over.toFixed(2)+"초", over<1?"ok":"bad"],
-   ["구간을 1초 넘게 벗어난 횟수", s.escapes, s.escapes===0?"ok":"bad"],
-   ["프로그램이 멈춰 있던 가장 긴 시간", (s.maxGapMs/1000).toFixed(1)+"초", s.maxGapMs<1500?"ok":"bad"],
-   ["폰이 재생을 멈춘 횟수", s.pausedByOS, s.pausedByOS===0?"ok":"bad"],
-   ["되감기 방식 (재생 이벤트 / 타이머)", s.byTimeupdate+" / "+s.byTimer],
-  ];
-  document.getElementById("stats").innerHTML=rows.map(r=>'<div class="row"><span>'+r[0]+'</span><b class="'+(r[2]||"")+'">'+r[1]+'</b></div>').join("");
-}
-function tick(by){
-  if(!document.hidden) debug();
-  if(!running) return;
-  trySeek();
-  if(seekPending) return;
-  const now=Date.now(), t=a.currentTime;
-  if(lastTick){const gap=now-lastTick; if(gap>s.maxGapMs) s.maxGapMs=gap}
-  lastTick=now; s.lastTickAt=now;
-  if(t>s.maxTime) s.maxTime=t;
-  if(t>=END-0.03){
-    if(t>END+1) s.escapes++;
-    s.loops++; if(by==="tu") s.byTimeupdate++; else s.byTimer++;
-    if(document.hidden) s.hiddenLoops++;
-    a.currentTime=START; save();
-  } else if(t<START-1 && !seekPending){ a.currentTime=START }
-  if(!document.hidden) render();
-}
-a.addEventListener("timeupdate",()=>tick("tu"));
-setInterval(()=>tick("iv"),100);
-a.addEventListener("pause",()=>{ if(running && document.hidden){ s.pausedByOS++; save() } });
-document.addEventListener("visibilitychange",()=>{
-  if(document.hidden){hiddenSince=Date.now()} else { if(hiddenSince){s.hiddenMs+=Date.now()-hiddenSince; hiddenSince=0; save()} render() }
-});
-document.getElementById("go").onclick=async()=>{
-  running=true; lastTick=0; if(!s.startedAt) s.startedAt=Date.now();
-  if("mediaSession" in navigator){
-    navigator.mediaSession.metadata=new MediaMetadata({title:"EchoSlice 반복 시험",artist:"Will AI make humans useless?"});
-    navigator.mediaSession.setActionHandler("play",()=>a.play());
-    navigator.mediaSession.setActionHandler("pause",()=>{running=false;a.pause()});
+// Build a short audio file for one clip, in the browser, from TED's audio-only HLS track.
+// TS segments -> AAC frames (ADTS) -> keep the frames inside [start, end) -> Blob.
+
+function parsePlaylist(text, baseUrl) {
+  const segs = [];
+  let t = 0, dur = null;
+  for (const line of text.split("\n")) {
+    const l = line.trim();
+    if (l.startsWith("#EXTINF:")) dur = parseFloat(l.slice(8));
+    else if (l && !l.startsWith("#") && dur != null) {
+      segs.push({ url: new URL(l, baseUrl).href, start: t, end: t + dur });
+      t += dur; dur = null;
+    }
   }
-  seekPending=true;
-  a.play().then(()=>say("재생 시작됨. 구간으로 이동 중…")).catch(e=>say("재생 실패: "+e.name+" "+e.message));
-  trySeek();
-};
-let seekPending=false;
-function trySeek(){
-  if(!seekPending) return;
-  // iOS ignores seeks until the stream knows its seekable range
-  const ok=a.seekable&&a.seekable.length>0&&a.seekable.end(a.seekable.length-1)>=END;
-  if(ok){ a.currentTime=START; seekPending=false; }
+  return segs;
 }
-["loadedmetadata","durationchange","canplay","playing","progress"].forEach(n=>a.addEventListener(n,trySeek));
-document.getElementById("stop").onclick=()=>{running=false;a.pause();save();render()};
-document.getElementById("reset").onclick=()=>{localStorage.removeItem(KEY);location.reload()};
+
+// Elementary audio stream (ADTS) from an MPEG-TS segment.
+function tsToAdts(buf) {
+  const b = new Uint8Array(buf);
+  const out = [];
+  let audioPid = -1;
+  for (let p = 0; p + 188 <= b.length; p += 188) {
+    if (b[p] !== 0x47) continue;
+    const pusi = (b[p + 1] & 0x40) !== 0;
+    const pid = ((b[p + 1] & 0x1f) << 8) | b[p + 2];
+    const afc = (b[p + 3] >> 4) & 3;
+    if (!(afc & 1)) continue;                         // no payload
+    let o = p + 4;
+    if (afc & 2) o += 1 + b[p + 4];                   // adaptation field
+    if (o >= p + 188) continue;
+    if (pusi && b[o] === 0 && b[o + 1] === 0 && b[o + 2] === 1) {
+      const streamId = b[o + 3];
+      if (streamId >= 0xc0 && streamId <= 0xdf) {     // MPEG audio stream
+        if (audioPid === -1) audioPid = pid;
+        if (pid === audioPid) out.push(b.subarray(o + 9 + b[o + 8], p + 188));
+      }
+    } else if (pid === audioPid) {
+      out.push(b.subarray(o, p + 188));
+    }
+  }
+  let n = 0; for (const c of out) n += c.length;
+  const es = new Uint8Array(n);
+  let w = 0; for (const c of out) { es.set(c, w); w += c.length; }
+  return es;
+}
+
+const RATES = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+
+function splitFrames(es) {
+  const frames = [];
+  let rate = 0, i = 0;
+  while (i + 7 <= es.length) {
+    if (es[i] !== 0xff || (es[i + 1] & 0xf6) !== 0xf0) { i++; continue; }
+    const len = ((es[i + 3] & 3) << 11) | (es[i + 4] << 3) | (es[i + 5] >> 5);
+    if (len < 7 || i + len > es.length) break;
+    rate = RATES[(es[i + 2] >> 2) & 0xf] || rate;
+    frames.push(es.subarray(i, i + len));
+    i += len;
+  }
+  return { frames, rate };
+}
+
+async function buildClipAudio(playlistUrl, start, end, fetchFn = fetch) {
+  const text = await (await fetchFn(playlistUrl)).text();
+  const segs = parsePlaylist(text, playlistUrl).filter((s) => s.end > start && s.start < end);
+  if (!segs.length) throw new Error("clip is outside the audio track");
+  const bufs = await Promise.all(segs.map(async (s) => (await fetchFn(s.url)).arrayBuffer()));
+
+  const kept = [];
+  let rate = 0, first = null, last = null;
+  bufs.forEach((buf, k) => {
+    const { frames, rate: r } = splitFrames(tsToAdts(buf));
+    rate = r || rate;
+    const dt = 1024 / rate;
+    frames.forEach((f, i) => {
+      const t = segs[k].start + i * dt;             // frames are contiguous inside a segment
+      if (t + dt > start && t < end) { kept.push(f); if (first == null) first = t; last = t + dt; }
+    });
+  });
+  if (!kept.length) throw new Error("no audio frames in range");
+  return {
+    blob: new Blob(kept, { type: "audio/aac" }),
+    start: first, end: last, duration: last - first, frames: kept.length, rate, segments: segs.length,
+  };
+}
+
+const SILENCE="data:audio/wav;base64,UklGRkQDAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YSADAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgA==";
+const SRC="https://hls.ted.com/project_masters/11374/index-f8-a1.m3u8", START=603.1, END=615.92, KEY="echoslice-audio-test-v4";
+const a=document.getElementById("a"), note=document.getElementById("note");
+const say=(m)=>{note.textContent=m};
+let s=JSON.parse(localStorage.getItem(KEY)||"null")||{startedAt:0,lastAt:0,hiddenMs:0,pauses:0};
+let info=null, lastT=0, loops=0, hiddenSince=0, wrapsSeen=0;
+const save=()=>localStorage.setItem(KEY,JSON.stringify(s));
+const fmt=(ms)=>{const t=Math.round(ms/1000);return Math.floor(t/60)+"분 "+(t%60)+"초"};
+// Loops are counted from elapsed play time, so the count is right even if this page was asleep.
+function playedLoops(){ return info&&s.startedAt? Math.floor(((s.lastAt||Date.now())-s.startedAt-s.pausedMs||0)/1000/info.duration):0 }
+function render(){
+  const ran=s.startedAt?(a.paused?s.lastAt:Date.now())-s.startedAt:0;
+  if(!a.paused) s.lastAt=Date.now();
+  const est=info?Math.floor(ran/1000/info.duration):0;
+  document.getElementById("loops").textContent=est;
+  const rows=[["재생한 시간",fmt(ran)],["화면이 꺼져 있던 시간",fmt(s.hiddenMs)],["폰이 재생을 멈춘 횟수",s.pauses],["화면에서 직접 본 되돌아감 횟수",wrapsSeen]];
+  document.getElementById("stats").innerHTML=rows.map(r=>'<div class="row"><span>'+r[0]+'</span><b>'+r[1]+'</b></div>').join("");
+  document.getElementById("dbg").textContent="t="+a.currentTime.toFixed(1)+" / file "+(info?info.duration.toFixed(1):"?")+"s | dur "+(isFinite(a.duration)?a.duration.toFixed(1):a.duration)+" | paused "+a.paused+" | loop "+a.loop+" | ready "+a.readyState+" | err "+((a.error||{}).code||"-")+(info?" | frames "+info.frames+" segs "+info.segments+" bytes "+info.blob.size:"");
+}
+a.addEventListener("timeupdate",()=>{ if(a.currentTime+1<lastT) wrapsSeen++; lastT=a.currentTime; if(!document.hidden) render() });
+a.addEventListener("pause",()=>{ if(window.__userStop) return; s.pauses++; save() });
+a.addEventListener("error",()=>say("재생 오류 "+((a.error||{}).code)));
+a.addEventListener("playing",()=>say("재생 중 (구간만 담은 소리 파일, 기본 반복)"));
+document.addEventListener("visibilitychange",()=>{ if(document.hidden) hiddenSince=Date.now(); else { if(hiddenSince){s.hiddenMs+=Date.now()-hiddenSince;hiddenSince=0;save()} render() } });
+setInterval(()=>{ if(!document.hidden) render() },500);
+document.getElementById("go").onclick=()=>{
+  window.__userStop=false;
+  // play() must be called inside the tap: start with a silent placeholder if the clip is not ready yet
+  if(info){ a.play().catch(e=>say("재생 실패: "+e.name)); if(!s.startedAt){s.startedAt=Date.now()} return; }
+  say("소리 조각을 받는 중…");
+  // iOS only lets play() start inside the tap. Play a moment of silence now so this
+  // element is allowed to start the real clip when it is ready.
+  a.loop=false; a.src=SILENCE; const unlock=a.play(); if(unlock&&unlock.catch) unlock.catch(()=>{});
+  buildClipAudio(SRC,START,END).then(r=>{
+    info=r; a.src=URL.createObjectURL(r.blob); a.loop=true;
+    if("mediaSession" in navigator){ navigator.mediaSession.metadata=new MediaMetadata({title:"EchoSlice",artist:"Will AI make humans useless?"}); }
+    s.startedAt=Date.now(); s.lastAt=Date.now(); save();
+    return a.play();
+  }).catch(e=>say("실패: "+(e.name||"")+" "+e.message));
+};
+document.getElementById("stop").onclick=()=>{ window.__userStop=true; a.pause(); s.lastAt=Date.now(); save(); render() };
+document.getElementById("reset").onclick=()=>{ localStorage.removeItem(KEY); location.reload() };
 render();
 </script></body></html>
