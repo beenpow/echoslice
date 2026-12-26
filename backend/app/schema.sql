@@ -24,6 +24,7 @@ CREATE TABLE IF NOT EXISTS talks (
   speaker TEXT,
   yt_offset_sec REAL NOT NULL,
   offset_source TEXT NOT NULL DEFAULT 'youtube',
+  audio_url TEXT,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

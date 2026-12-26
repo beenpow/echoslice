@@ -19,6 +19,8 @@ export type Clip = {
   reason?: string | null;
   wpm?: number | null;
   keepCount?: number;
+  // TED's audio-only track for this clip, on that track's own clock. Null when the talk has none.
+  audio?: { url: string; start: number; end: number } | null;
   segments: Segment[];
 };
 

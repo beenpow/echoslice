@@ -67,3 +67,11 @@ export const CheckIcon = ({ size = 14 }: P) => (
     <path d="M5 12.5l4.5 4.5L19 7.5" />
   </svg>
 );
+
+export const HeadphonesIcon = ({ size = 20 }: P) => (
+  <svg {...base(size)}>
+    <path d="M4 14v-2a8 8 0 0 1 16 0v2" />
+    <rect x="3" y="14" width="4.5" height="6.5" rx="1.6" />
+    <rect x="16.5" y="14" width="4.5" height="6.5" rx="1.6" />
+  </svg>
+);

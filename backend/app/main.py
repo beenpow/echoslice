@@ -84,7 +84,8 @@ def fetch_today_queue(conn, day: str) -> list:
     return conn.execute(
         """
         SELECT tq.position, tq.kind, c.id, c.video_id, c.start_sec, c.end_sec, c.title,
-               c.transcript_json, c.difficulty, c.ai_reason, c.wpm, t.speaker,
+               c.transcript_json, c.difficulty, c.ai_reason, c.wpm, c.talk_slug,
+               t.speaker, t.audio_url, t.yt_offset_sec,
                (SELECT COUNT(*) FROM practices p WHERE p.clip_id = c.id AND p.verdict = 'keep') AS keep_count
         FROM today_queue tq
         JOIN clips c ON c.id = tq.clip_id
@@ -205,6 +206,8 @@ def get_or_create_today(conn, day: str) -> list:
     if not rows:
         rows = create_today_queue(conn, day, config.TODAY_LIMIT)
     ensure_stock_async(conn)
+    missing = sorted({r["talk_slug"] for r in rows if r["talk_slug"] and r["yt_offset_sec"] is not None and not r["audio_url"]})
+    supply.resolve_audio_urls_async(missing)
     return rows
 
 
@@ -213,6 +216,15 @@ def clip_payload(r) -> dict[str, Any]:
         segments = json.loads(r["transcript_json"]) if r["transcript_json"] else []
     except ValueError:
         segments = []
+    # audio-only mode plays TED's own track, whose clock is the YouTube clock minus the offset
+    audio = None
+    if r["audio_url"] and r["yt_offset_sec"] is not None:
+        offset = float(r["yt_offset_sec"])
+        audio = {
+            "url": r["audio_url"],
+            "start": round(max(0.0, r["start_sec"] - offset), 3),
+            "end": round(r["end_sec"] - offset, 3),
+        }
     return {
         "position": r["position"],
         "id": r["id"],
@@ -226,6 +238,7 @@ def clip_payload(r) -> dict[str, Any]:
         "reason": r["ai_reason"],
         "wpm": r["wpm"],
         "keepCount": r["keep_count"],
+        "audio": audio,
         "segments": segments,
     }
 

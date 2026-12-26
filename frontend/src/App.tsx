@@ -238,7 +238,7 @@ function App() {
         <ClipPlayer clip={selected} info={info} rating={rating} />
       </main>
 
-      <p className="keys-hint">Space play · R restart · ← → lines · L loop · K keep · S skip</p>
+      <p className="keys-hint">Space play · R restart · ← → lines · L loop · A audio only · K keep · S skip</p>
     </div>
   );
 }

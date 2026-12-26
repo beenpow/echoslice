@@ -51,13 +51,14 @@ def get_offset(conn, talk: Talk) -> float:
 
     conn.execute(
         """
-        INSERT INTO talks (slug, video_id, title, speaker, yt_offset_sec, offset_source)
-        VALUES (%s, %s, %s, %s, %s, %s)
+        INSERT INTO talks (slug, video_id, title, speaker, yt_offset_sec, offset_source, audio_url)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
         ON CONFLICT (slug) DO UPDATE SET
           video_id = EXCLUDED.video_id, title = EXCLUDED.title, speaker = EXCLUDED.speaker,
-          yt_offset_sec = EXCLUDED.yt_offset_sec, offset_source = EXCLUDED.offset_source
+          yt_offset_sec = EXCLUDED.yt_offset_sec, offset_source = EXCLUDED.offset_source,
+          audio_url = COALESCE(EXCLUDED.audio_url, talks.audio_url)
         """,
-        (talk.slug, talk.video_id, talk.title, talk.speaker, offset, source),
+        (talk.slug, talk.video_id, talk.title, talk.speaker, offset, source, ted_api.fetch_audio_url(talk)),
     )
     conn.commit()
     log.info("offset %s: %+.3fs (%s)", talk.slug, offset, source)
@@ -261,3 +262,39 @@ def trigger_background_supply() -> bool:
 
     threading.Thread(target=work, name="supply", daemon=True).start()
     return True
+
+
+_audio_lock = threading.Lock()
+
+
+def resolve_audio_urls(slugs: list[str]) -> int:
+    """Fill in talks.audio_url for talks that do not have one yet. Returns how many were found."""
+    found = 0
+    with get_conn() as conn:
+        for slug in slugs:
+            try:
+                talk = ted_api.fetch_talk(slug)
+            except (TedApiError, ValueError):
+                continue
+            url = ted_api.fetch_audio_url(talk) if talk else None
+            if url:
+                conn.execute("UPDATE talks SET audio_url = %s WHERE slug = %s", (url, slug))
+                conn.commit()
+                found += 1
+    return found
+
+
+def resolve_audio_urls_async(slugs: list[str]) -> None:
+    if not slugs or not _audio_lock.acquire(blocking=False):
+        return
+
+    def work() -> None:
+        try:
+            n = resolve_audio_urls(slugs)
+            log.info("audio urls resolved: %d of %d", n, len(slugs))
+        except Exception:
+            log.exception("resolving audio urls failed")
+        finally:
+            _audio_lock.release()
+
+    threading.Thread(target=work, name="audio-urls", daemon=True).start()

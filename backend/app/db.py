@@ -126,8 +126,13 @@ def migrate_db(conn: _Conn) -> None:
     cols = conn.execute(
         "SELECT column_name FROM information_schema.columns WHERE table_name = 'talks'"
     ).fetchall()
-    if "offset_source" not in {c["column_name"] for c in cols}:
+    talk_cols = {c["column_name"] for c in cols}
+    if "offset_source" not in talk_cols:
         conn.execute("ALTER TABLE talks ADD COLUMN offset_source TEXT NOT NULL DEFAULT 'youtube'")
+        conn.commit()
+    # audio_url: TED's audio-only HLS track, used by the audio-only mode
+    if "audio_url" not in talk_cols:
+        conn.execute("ALTER TABLE talks ADD COLUMN audio_url TEXT")
         conn.commit()
 
     # one-time: carry the old 1-5 ratings over as keep (3-5) / skip (1-2)

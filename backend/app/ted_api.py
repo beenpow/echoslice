@@ -48,6 +48,7 @@ class Talk:
     cues: list[TedCue] = field(default_factory=list)
     published_at: str = ""
     hls_metadata_url: str | None = None
+    hls_stream_url: str | None = None
 
 
 def _gq(query: str, timeout_sec: int = 15) -> dict:
@@ -75,7 +76,7 @@ def _youtube_id(node: dict) -> str | None:
 
 _VIDEO_FIELDS = (
     "slug title duration viewedCount publishedAt presenterDisplayName "
-    "videoPlayerData{external{service code} resources{hls{metadata}}}"
+    "videoPlayerData{external{service code} resources{hls{metadata stream}}}"
 )
 
 
@@ -163,6 +164,7 @@ def fetch_talk(slug: str) -> Talk | None:
                 cues.append(TedCue(t_sec=float(t_ms) / 1000.0, text=" ".join(text.split()), para=p_idx))
     cues.sort(key=lambda c: c.t_sec)
 
+    hls = (((v.get("videoPlayerData") or {}).get("resources") or {}).get("hls")) or {}
     return Talk(
         slug=v["slug"],
         title=(v.get("title") or slug).strip(),
@@ -171,5 +173,32 @@ def fetch_talk(slug: str) -> Talk | None:
         video_id=_youtube_id(v),
         cues=cues,
         published_at=v.get("publishedAt") or "",
-        hls_metadata_url=(((v.get("videoPlayerData") or {}).get("resources") or {}).get("hls") or {}).get("metadata"),
+        hls_metadata_url=hls.get("metadata"),
+        hls_stream_url=hls.get("stream"),
     )
+
+
+_AUDIO_MEDIA_RE = re.compile(r'^#EXT-X-MEDIA:TYPE=AUDIO.*$', re.MULTILINE)
+
+
+def fetch_audio_url(talk: "Talk") -> str | None:
+    """
+    URL of the audio-only track in TED's own stream, without TED's intro, so its clock is
+    the transcript's clock. None when the talk has no such track.
+    """
+    if not talk.hls_stream_url:
+        return None
+    master = talk.hls_stream_url.split("?")[0]  # the query string is what adds the intro
+    try:
+        resp = requests.get(master, headers={"User-Agent": _HEADERS["User-Agent"]}, timeout=15)
+        resp.raise_for_status()
+    except requests.RequestException:
+        return None
+    lines = _AUDIO_MEDIA_RE.findall(resp.text)
+    if not lines:
+        return None
+    chosen = next((l for l in lines if "DEFAULT=YES" in l), lines[0])
+    m = re.search(r'URI="([^"]+)"', chosen)
+    if not m:
+        return None
+    return requests.compat.urljoin(master, m.group(1))
